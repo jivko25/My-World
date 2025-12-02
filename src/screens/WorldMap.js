@@ -16,6 +16,219 @@ const SELECTED_COUNTRY_FILL = '#ff9800';   // цвят при клик
 const VISITED_COUNTRY_FILL = '#4caf50';    // различен цвят за масива (BG, FR, DE, AU, US)
 const DEFAULT_COUNTRY_STROKE = '#666';
 
+// Приблизително изчисляване на граници (bounding box) на даден SVG path.
+// Не е пълна имплементация на SVG спецификацията, но работи добре за повечето пътища.
+function getApproxPathBounds(d) {
+  if (!d || typeof d !== 'string') {
+    return null;
+  }
+
+  const tokens = [];
+  const re = /([a-zA-Z])|(-?\d*\.?\d+(?:e[-+]?\d+)?)/gi;
+  let match;
+  while ((match = re.exec(d))) {
+    if (match[1]) {
+      tokens.push({ type: 'cmd', value: match[1] });
+    } else {
+      tokens.push({ type: 'num', value: parseFloat(match[2]) });
+    }
+  }
+
+  let i = 0;
+  let cmd = null;
+  let currX = 0;
+  let currY = 0;
+  let startX = 0;
+  let startY = 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  const include = (x, y) => {
+    if (Number.isNaN(x) || Number.isNaN(y)) return;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+
+  while (i < tokens.length) {
+    if (tokens[i].type === 'cmd') {
+      cmd = tokens[i].value;
+      i += 1;
+    }
+    if (!cmd) break;
+
+    const upper = cmd.toUpperCase();
+    const isRel = cmd !== upper;
+
+    switch (upper) {
+      case 'M':
+      case 'L':
+      case 'T': {
+        while (i + 1 < tokens.length && tokens[i].type === 'num' && tokens[i + 1].type === 'num') {
+          let x = tokens[i].value;
+          let y = tokens[i + 1].value;
+          i += 2;
+          if (isRel) {
+            x += currX;
+            y += currY;
+          }
+          currX = x;
+          currY = y;
+          include(x, y);
+          if (upper === 'M') {
+            startX = x;
+            startY = y;
+          }
+        }
+        break;
+      }
+      case 'H': {
+        while (i < tokens.length && tokens[i].type === 'num') {
+          let x = tokens[i].value;
+          i += 1;
+          if (isRel) {
+            x += currX;
+          }
+          currX = x;
+          include(x, currY);
+        }
+        break;
+      }
+      case 'V': {
+        while (i < tokens.length && tokens[i].type === 'num') {
+          let y = tokens[i].value;
+          i += 1;
+          if (isRel) {
+            y += currY;
+          }
+          currY = y;
+          include(currX, y);
+        }
+        break;
+      }
+      case 'C': {
+        // (x1,y1,x2,y2,x,y) * n
+        while (
+          i + 5 < tokens.length &&
+          tokens[i].type === 'num' &&
+          tokens[i + 1].type === 'num' &&
+          tokens[i + 2].type === 'num' &&
+          tokens[i + 3].type === 'num' &&
+          tokens[i + 4].type === 'num' &&
+          tokens[i + 5].type === 'num'
+        ) {
+          let x1 = tokens[i].value;
+          let y1 = tokens[i + 1].value;
+          let x2 = tokens[i + 2].value;
+          let y2 = tokens[i + 3].value;
+          let x = tokens[i + 4].value;
+          let y = tokens[i + 5].value;
+          i += 6;
+          if (isRel) {
+            x1 += currX;
+            y1 += currY;
+            x2 += currX;
+            y2 += currY;
+            x += currX;
+            y += currY;
+          }
+          include(x1, y1);
+          include(x2, y2);
+          include(x, y);
+          currX = x;
+          currY = y;
+        }
+        break;
+      }
+      case 'S':
+      case 'Q': {
+        // S: (x2,y2,x,y)
+        // Q: (x1,y1,x,y)
+        while (
+          i + 3 < tokens.length &&
+          tokens[i].type === 'num' &&
+          tokens[i + 1].type === 'num' &&
+          tokens[i + 2].type === 'num' &&
+          tokens[i + 3].type === 'num'
+        ) {
+          let x1 = tokens[i].value;
+          let y1 = tokens[i + 1].value;
+          let x = tokens[i + 2].value;
+          let y = tokens[i + 3].value;
+          i += 4;
+          if (isRel) {
+            x1 += currX;
+            y1 += currY;
+            x += currX;
+            y += currY;
+          }
+          include(x1, y1);
+          include(x, y);
+          currX = x;
+          currY = y;
+        }
+        break;
+      }
+      case 'A': {
+        // A rx ry xAxisRotation largeArcFlag sweepFlag x y
+        while (
+          i + 6 < tokens.length &&
+          tokens[i].type === 'num' &&
+          tokens[i + 1].type === 'num' &&
+          tokens[i + 2].type === 'num' &&
+          tokens[i + 3].type === 'num' &&
+          tokens[i + 4].type === 'num' &&
+          tokens[i + 5].type === 'num' &&
+          tokens[i + 6].type === 'num'
+        ) {
+          const x = isRel ? currX + tokens[i + 5].value : tokens[i + 5].value;
+          const y = isRel ? currY + tokens[i + 6].value : tokens[i + 6].value;
+          i += 7;
+          include(x, y);
+          currX = x;
+          currY = y;
+        }
+        break;
+      }
+      case 'Z': {
+        include(startX, startY);
+        currX = startX;
+        currY = startY;
+        break;
+      }
+      default: {
+        // резервна защита – ако не разпознаем команда, придвижваме се с един токен напред
+        i += 1;
+        break;
+      }
+    }
+  }
+
+  if (
+    minX === Infinity ||
+    minY === Infinity ||
+    maxX === -Infinity ||
+    maxY === -Infinity
+  ) {
+    return null;
+  }
+
+  const width = maxX - minX || 1;
+  const height = maxY - minY || 1;
+  const padX = width * 0.15;
+  const padY = height * 0.15;
+
+  return {
+    minX: minX - padX,
+    minY: minY - padY,
+    width: width + padX * 2,
+    height: height + padY * 2,
+  };
+}
+
 function Path(props) {
   const { id, fill, onPress, ...rest } = props;
   const {
@@ -59,7 +272,7 @@ function Path(props) {
   const handlePress = () => {
     // Първо отваряме bottom sheet за тази държава (само в режим 'map')
     if (id && openCountrySheet && variant === 'map') {
-      openCountrySheet({ id, title: rest.title });
+      openCountrySheet({ id, title: rest.title, d: rest.d });
     }
 
     // След това маркираме държавата като избрана/деселектирана
@@ -409,10 +622,14 @@ export default function WorldMap() {
 
         // ПАН с 1 пръст, само когато НЕ сме в режим на пинч
         if (!isPinching.current && touchCount === 1) {
-          const newX = lastTranslate.current.x + gestureState.dx;
-          const newY = lastTranslate.current.y + gestureState.dy;
-          translateX.setValue(newX);
-          translateY.setValue(newY);
+          const currentScale = scale.__getValue() || 1;
+          // ако сме силно зуумнати – позволяваме пан, иначе го ограничаваме леко
+          if (currentScale > 1.02) {
+            const newX = lastTranslate.current.x + gestureState.dx;
+            const newY = lastTranslate.current.y + gestureState.dy;
+            translateX.setValue(newX);
+            translateY.setValue(newY);
+          }
         }
       },
       onPanResponderRelease: (evt, gestureState) => {
@@ -437,8 +654,9 @@ export default function WorldMap() {
     })
   ).current;
 
-  const openCountrySheet = ({ id, title }) => {
-    setSheetCountry({ id, title });
+  const openCountrySheet = ({ id, title, d }) => {
+    const bounds = d ? getApproxPathBounds(d) : null;
+    setSheetCountry({ id, title, d, bounds });
     Animated.timing(sheetAnim, {
       toValue: 1,
       duration: 220,
@@ -461,11 +679,31 @@ export default function WorldMap() {
     outputRange: [260, 0], // 260px височина на sheet-а
   });
 
+  const WORLD_WIDTH = 1009.6727;
+  const WORLD_HEIGHT = 665.96301;
+
+  // Трансформация за увеличаване и центриране на избраната държава в bottom sheet-а
+  let sheetPathTransform;
+  if (sheetCountry && sheetCountry.bounds && sheetCountry.d) {
+    const { minX, minY, width, height } = sheetCountry.bounds;
+    const cx = minX + width / 2;
+    const cy = minY + height / 2;
+
+    const scaleX = (WORLD_WIDTH * 0.8) / width;
+    const scaleY = (WORLD_HEIGHT * 0.8) / height;
+    const scale = Math.min(scaleX, scaleY);
+
+    // Преместваме центъра на държавата в центъра на viewBox-а и я мащабираме
+    sheetPathTransform = `translate(${WORLD_WIDTH / 2} ${WORLD_HEIGHT / 2}) scale(${scale}) translate(${-cx} ${-cy})`;
+  }
+
+  // Позволяваме да е избрана само една държава наведнъж (оранжевата)
   const toggleId = (id) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]
-    );
+    setSelectedIds((prev) => (prev.length && prev[0] === id ? [] : [id]));
   };
+
+  console.log(`${sheetCountry.bounds.minX} ${sheetCountry.bounds.minY} ${sheetCountry.bounds.width} ${sheetCountry.bounds.height}`);
+  
 
   return (
     <SelectionContext.Provider
@@ -511,18 +749,21 @@ export default function WorldMap() {
               </TouchableOpacity>
             </View>
             <View style={styles.bottomSheetContent}>
-              <SelectionContext.Provider
-                value={{
-                  selectedIds: [],
-                  visitedIds: [],
-                  toggleId: () => {},
-                  focusedId: sheetCountry.id,
-                  variant: 'sheet',
-                  openCountrySheet,
-                }}
-              >
-                <WorldMapSvg />
-              </SelectionContext.Provider>
+              {sheetCountry.d && (
+                <Svg
+                  width="100%"
+                  height="100%"
+                  viewBox={`0 0 ${WORLD_WIDTH} ${WORLD_HEIGHT}`}
+                  preserveAspectRatio="xMidYMid meet"
+                >
+                  <RNSvgPath
+                    d={sheetCountry.d}
+                    transform={sheetPathTransform}
+                    fill={VISITED_COUNTRY_FILL}
+                    strokeWidth={1}
+                  />
+                </Svg>
+              )}
             </View>
           </Animated.View>
         )}
